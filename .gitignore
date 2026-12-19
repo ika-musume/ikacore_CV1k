@@ -1,0 +1,14 @@
+# Quartus build artifacts (MiSTer template convention)
+db/
+incremental_db/
+output_files/
+greybox_tmp/
+hps_isw_handoff/
+*.qws
+*.ppf
+*.ddb
+*.csv
+*.cmp.rpt
+build_id.v
+c5_pin_model_dump.txt
+jtag.cdf
