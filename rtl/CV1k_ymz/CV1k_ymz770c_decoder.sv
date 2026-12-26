@@ -296,7 +296,8 @@ module CV1k_ymz770c_decoder (
     wire [9:0] trip_rem = trip_c - trip_quot - trip_quot_sh;
     wire [5:0] scale_index = (upper_step == 2'd0) ? scf_rd0 :
                              (upper_step == 2'd1) ? scf_rd1 : scf_rd2;
-    wire [8:0] pan_left = 9'd128 - {1'b0, applied_pan[dvoice]};
+    wire [8:0] pan_left = applied_pan[dvoice][7] ? 9'd0
+                                                 : (9'd128 - {1'b0, applied_pan[dvoice]});
     wire signed [97:0] mac_sum_wide =
         {{2{mul_product[0][95]}}, mul_product[0]} +
         {{2{mul_product[1][95]}}, mul_product[1]} +
@@ -1084,9 +1085,16 @@ genvar pmg;
             D_SKIP3_GOT: dstate <= D_SKIP1_REQ;
             D_SKIP1_REQ: CV1k_get_bits(6'd1, D_SKIP1_GOT);
             D_SKIP1_GOT: begin
-                total_bands[dvoice] <= 6'(CV1k_YMZ_TOTAL_BANDS[param_index[dvoice]]);
-                parse_band <= 6'd0;
-                dstate <= D_BP_NEXT;
+                if (param_index[dvoice] > 3'd4) begin
+                    o_unsupported <= 1'b1;
+                    end_pending[dvoice] <= 1'b1;
+                    voice_context[dvoice] <= CTX_ENDED;
+                    dstate <= D_YIELD;
+                end else begin
+                    total_bands[dvoice] <= 6'(CV1k_YMZ_TOTAL_BANDS[param_index[dvoice]]);
+                    parse_band <= 6'd0;
+                    dstate <= D_BP_NEXT;
+                end
             end
 
             D_BP_NEXT: begin
