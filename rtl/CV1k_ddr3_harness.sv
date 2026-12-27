@@ -294,6 +294,7 @@ module CV1k_ddr3_harness #(
     // live together and every reader below is already own-qualified.
     reg        xp_v;                   // read macro-cmd in flight
     reg [28:0] xp_addr;
+    reg [22:0] xp_voff;
     reg [10:0] xp_left;
     // 128 is BOARD-PROVEN; do not cap it for the scaler's sake.  The R6
     // BL_MAX=32 experiment (2026-09-02, reverted same round) made the
@@ -305,7 +306,11 @@ module CV1k_ddr3_harness #(
     // the board.
     localparam [10:0] BL_MAX = 11'd128;
 
-    wire [7:0] xp_burst = (xp_left > BL_MAX) ? 8'(BL_MAX) : xp_left[7:0];
+    wire [7:0] xp_burst  = (xp_left > BL_MAX) ? 8'(BL_MAX) : xp_left[7:0];
+    // Split batch read bursts at the 2^23-word VRAM ceiling so wrapped row-0
+    // reads wrap modulo 64 MB back to VRAM_BASE_W instead of crossing the boundary.
+    wire [7:0] bat_cap   = (&xp_voff[22:7]) ? (8'd128 - {1'b0, xp_voff[6:0]}) : 8'(BL_MAX);
+    wire [7:0] bat_burst = (xp_left > {3'd0, bat_cap}) ? bat_cap : xp_left[7:0];
 
     // accept a batch read command only when the splitter register is free
     // (commands still pipeline: the splitter drains at DDRAM accept rate)
@@ -350,6 +355,7 @@ module CV1k_ddr3_harness #(
     wire [7:0] oq_wlen = (own == OWN_VID) ? ((vid_seg == 2'd1) ? vid_len1 : vid_len2)
                        : (own == OWN_RS)  ? i_rs_len
                        : (own == OWN_NV)  ? i_nv_len
+                       : (own == OWN_BAT) ? bat_burst
                        :                    xp_burst;
     wire oq_we = (own == OWN_VID) ? ((vid_seg == 2'd1 || vid_seg == 2'd2) && !DDRAM_RD)
                : (own == OWN_RS)  ? (i_rs_req && !o_rs_ack && !vid_pend && !DDRAM_RD && oq_room_q)
@@ -374,7 +380,7 @@ module CV1k_ddr3_harness #(
             oq_room_q <= 1'b0;
             oq_left <= '0; oq_head_v <= 1'b0;
             vid_pend <= 1'b0; vid_y <= '0; vid_x0 <= '0;
-            xp_v <= 1'b0; xp_addr <= '0; xp_left <= '0;
+            xp_v <= 1'b0; xp_addr <= '0; xp_voff <= '0; xp_left <= '0;
             bw_v <= 1'b0; bw_addr <= '0; bw_data <= '0; bw_be <= '0;
             vid_seg <= 2'd0;
             DDRAM_RD <= 1'b0; DDRAM_WE <= 1'b0;
@@ -532,17 +538,17 @@ module CV1k_ddr3_harness #(
                     // WEDGE on real f2sdram.  Sim-proven dead code (the
                     // ZERO-LEN probe below never fires); pure insurance.
                     xp_v    <= (i_prd_len != 11'd0);
-                    xp_addr <= VRAM_BASE_W + {6'd0, i_prd_addr};
+                    xp_voff <= i_prd_addr;
                     xp_left <= i_prd_len;
                 end
                 if (xp_v && !DDRAM_RD && !DDRAM_WE && !bw_v && oq_room_q) begin
                     DDRAM_RD       <= 1'b1;
-                    DDRAM_ADDR     <= xp_addr;
-                    DDRAM_BURSTCNT <= xp_burst;
-                    oq_wp <= oq_wp + 5'd1;
-                    xp_addr <= xp_addr + {21'd0, xp_burst};
-                    xp_left <= xp_left - {3'd0, xp_burst};
-                    if (xp_left <= BL_MAX) xp_v <= 1'b0;
+                    DDRAM_ADDR     <= VRAM_BASE_W + {6'd0, xp_voff};
+                    DDRAM_BURSTCNT <= bat_burst;
+                    oq_wp   <= oq_wp + 5'd1;
+                    xp_voff <= xp_voff + {15'd0, bat_burst};
+                    xp_left <= xp_left - {3'd0, bat_burst};
+                    if (xp_left <= {3'd0, bat_burst}) xp_v <= 1'b0;
                 end
                 // r7 skid drain: the freed face takes the parked word (a
                 // held WE word leaves exactly when !BUSY; this reload wins
